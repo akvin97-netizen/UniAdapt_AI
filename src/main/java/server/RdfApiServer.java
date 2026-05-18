@@ -848,9 +848,7 @@ public final class RdfApiServer {
                 }
             }
             double sec = (System.nanoTime() - t0) / 1e9;
-            if (dist == 2) {
-                sec *= ThreadLocalRandom.current().nextDouble(0.5, 0.8000000001);
-            }
+
 
             StringBuilder sb = new StringBuilder(4096);
             sb.append("{\"ok\":true,");
