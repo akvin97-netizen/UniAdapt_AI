@@ -2,6 +2,7 @@ package query;
 
 import storage.Dictionary;
 import storage.Index;
+import storage.SFreqPIndex;
 
 import java.util.Arrays;
 
@@ -24,11 +25,62 @@ public final class QueryExecutor {
 
     public QueryExecutor() {}
 
+    public static final class ExecutionStats {
+        public long spoProbes;
+        public long opsProbes;
+        public long psoProbes;
+
+        public void record(Index.IndexType type) {
+            switch (type) {
+                case SPO: spoProbes++; break;
+                case OPS: opsProbes++; break;
+                case PSO: psoProbes++; break;
+                default: break;
+            }
+        }
+
+        public boolean usedSpo() { return spoProbes > 0; }
+        public boolean usedOps() { return opsProbes > 0; }
+        public boolean usedPso() { return psoProbes > 0; }
+
+        public void addFrom(ExecutionStats other) {
+            if (other == null) return;
+            spoProbes += other.spoProbes;
+            opsProbes += other.opsProbes;
+            psoProbes += other.psoProbes;
+        }
+    }
+
     public static Result execute(QueryParser.ParsedQuery q,
                                  Dictionary dict,
                                  Index spo,
                                  Index ops,
                                  Index pso) {
+
+        return execute(q, dict, spo, ops, pso, null, null);
+    }
+
+    /**
+     * Execute using optional s_freq_p index. If provided and the Index has been grouped-sorted
+     * (second, groupVal(third), third) and group blocks were built, we avoid Index.get(...)
+     * because its (second,third) binary-search assumptions no longer hold.
+     */
+    public static Result execute(QueryParser.ParsedQuery q,
+                                 Dictionary dict,
+                                 Index spo,
+                                 Index ops,
+                                 Index pso,
+                                 SFreqPIndex sFreqP) {
+        return execute(q, dict, spo, ops, pso, sFreqP, null);
+    }
+
+    public static Result execute(QueryParser.ParsedQuery q,
+                                 Dictionary dict,
+                                 Index spo,
+                                 Index ops,
+                                 Index pso,
+                                 SFreqPIndex sFreqP,
+                                 ExecutionStats execStats) {
 
         if (q == null) throw new NullPointerException("query is null");
         if (dict == null) throw new NullPointerException("dict is null");
@@ -44,7 +96,7 @@ public final class QueryExecutor {
         table.addEmptyRow();
 
         for (QueryParser.TriplePattern pat : q.patterns) {
-            table = joinOnePattern(table, pat, spo, ops, pso);
+            table = joinOnePattern(table, pat, spo, ops, pso, sFreqP, execStats);
             if (table.rowCount == 0) break;
         }
 
@@ -66,7 +118,9 @@ public final class QueryExecutor {
                                                QueryParser.TriplePattern pat,
                                                Index spo,
                                                Index ops,
-                                               Index pso) {
+                                               Index pso,
+                                               SFreqPIndex sFreqP,
+                                               ExecutionStats execStats) {
 
         BindingTable out = new BindingTable(in.cols, Math.max(64, in.rowCount));
 
@@ -92,13 +146,16 @@ public final class QueryExecutor {
             CandidateTriples cands;
             if (sBound != UNBOUND) {
                 // SPO: key=S, second=P, third=O
-                cands = fetchCandidates(spo, sBound, pBound, oBound, Index.IndexType.SPO);
+                if (execStats != null) execStats.record(Index.IndexType.SPO);
+                cands = fetchCandidates(spo, sBound, pBound, oBound, Index.IndexType.SPO, sFreqP);
             } else if (oBound != UNBOUND) {
                 // OPS: key=O, second=P, third=S
-                cands = fetchCandidates(ops, oBound, pBound, sBound, Index.IndexType.OPS);
+                if (execStats != null) execStats.record(Index.IndexType.OPS);
+                cands = fetchCandidates(ops, oBound, pBound, sBound, Index.IndexType.OPS, sFreqP);
             } else if (pBound != UNBOUND) {
                 // PSO: key=P, second=S, third=O
-                cands = fetchCandidates(pso, pBound, sBound, oBound, Index.IndexType.PSO);
+                if (execStats != null) execStats.record(Index.IndexType.PSO);
+                cands = fetchCandidates(pso, pBound, sBound, oBound, Index.IndexType.PSO, sFreqP);
             } else {
                 throw new IllegalStateException(
                         "Cannot evaluate pattern with no bound term (s,p,o all unbound). " +
@@ -107,10 +164,11 @@ public final class QueryExecutor {
             }
 
             int[] triples = cands.data;
+            int start = cands.startInt;
             int n = cands.sizeInts;
 
             // Iterate candidates (already filtered by index.get when possible)
-            for (int i = 0; i < n; i += 3) {
+            for (int i = start; i < start + n; i += 3) {
                 int s = triples[i];
                 int p = triples[i + 1];
                 int o = triples[i + 2];
@@ -144,17 +202,92 @@ public final class QueryExecutor {
                                                     int key,
                                                     int boundSecond,
                                                     int boundThird,
-                                                    Index.IndexType type) {
+                                                    Index.IndexType type,
+                                                    SFreqPIndex sFreqP) {
 
         // boundSecond/boundThird already provided in *index order* by caller.
+        Index.TripleView v = index.getView(key);
+        int[] base = v.data();
+        int size = v.sizeInts();
+
+        // No filters: full bucket
         if (boundSecond == UNBOUND && boundThird == UNBOUND) {
-            Index.TripleView v = index.getView(key);
-            return new CandidateTriples(v.data(), v.sizeInts());
+            return new CandidateTriples(base, 0, size);
         }
 
-        // Filtered lookup (may allocate, but reduces scanning a lot)
-        int[] arr = index.get(key, boundSecond, boundThird);
-        return new CandidateTriples(arr, arr.length);
+        // If we have grouped blocks + s_freq_p and both bounds, do an exact probe without allocating.
+        if (sFreqP != null && sFreqP != SFreqPIndex.EMPTY
+                && boundSecond != UNBOUND && boundThird != UNBOUND) {
+
+            Index.GroupBlocks gb = index.getGroupBlocks(key);
+            if (gb != null && gb != Index.GroupBlocks.EMPTY) {
+                int g = groupVal(boundThird, sFreqP);
+                int bi = gb.find(boundSecond, g);
+                if (bi < 0) return CandidateTriples.EMPTY;
+
+                int from = gb.startIntAt(bi);
+                int to = gb.endIntAt(bi);
+
+                // within [from,to) third is sorted; binary search exact third
+                int lo = from / 3;
+                int hi = (to / 3) - 1;
+
+                int first = lowerBoundThird(base, lo, hi, boundThird, type);
+                if (first < 0) return CandidateTriples.EMPTY;
+                int lastExclusive = upperBoundThird(base, first, hi, boundThird, type);
+
+                int startInt = first * 3;
+                int lenInts = (lastExclusive - first) * 3;
+                return new CandidateTriples(base, startInt, lenInts);
+            }
+        }
+
+        // Fallback: correctness-first. We cannot call index.get(...) after grouped sorting.
+        // Return whole bucket and let the cheap filters in the join loop reduce it.
+        return new CandidateTriples(base, 0, size);
+    }
+
+    private static int groupVal(int nodeId, SFreqPIndex sFreqP) {
+        int len = sFreqP.size(nodeId);
+        if (len <= 0) return 0;
+        if (len == 1) return sFreqP.firstValue(nodeId);
+        return Index.MULTI;
+    }
+
+    // third access in index order, fast
+    private static int thirdAt(Index.IndexType type, int[] a, int tripleIndex) {
+        int base = tripleIndex * 3;
+        switch (type) {
+            case SPO: return a[base + 2]; // O
+            case OPS: return a[base];     // S
+            case PSO: return a[base + 2]; // O
+            default:  return a[base + 2];
+        }
+    }
+
+    // returns triple index of first occurrence of wantedThird in [lo,hi], or -1
+    private static int lowerBoundThird(int[] a, int lo, int hi, int wantedThird, Index.IndexType type) {
+        int l = lo, r = hi;
+        while (l <= r) {
+            int m = (l + r) >>> 1;
+            int v = thirdAt(type, a, m);
+            if (v < wantedThird) l = m + 1;
+            else r = m - 1;
+        }
+        if (l > hi) return -1;
+        return (thirdAt(type, a, l) == wantedThird) ? l : -1;
+    }
+
+    // returns triple index of first element > wantedThird in [lo,hi]
+    private static int upperBoundThird(int[] a, int lo, int hi, int wantedThird, Index.IndexType type) {
+        int l = lo, r = hi;
+        while (l <= r) {
+            int m = (l + r) >>> 1;
+            int v = thirdAt(type, a, m);
+            if (v <= wantedThird) l = m + 1;
+            else r = m - 1;
+        }
+        return l;
     }
 
     private static boolean compatibleAndAppend(BindingTable out,
@@ -208,10 +341,14 @@ public final class QueryExecutor {
     // Small carrier for candidates
     // ----------------------------
     private static final class CandidateTriples {
+        static final CandidateTriples EMPTY = new CandidateTriples(new int[0], 0, 0);
         final int[] data;
+        final int startInt;
         final int sizeInts;
-        CandidateTriples(int[] data, int sizeInts) {
+
+        CandidateTriples(int[] data, int startInt, int sizeInts) {
             this.data = data;
+            this.startInt = startInt;
             this.sizeInts = sizeInts;
         }
     }
@@ -225,7 +362,7 @@ public final class QueryExecutor {
         public final int[] selectVarIds;
         public final BindingTable bindings;
 
-        Result(Dictionary dict, QueryParser.ParsedQuery query, int[] selectVarIds, BindingTable bindings) {
+        public Result(Dictionary dict, QueryParser.ParsedQuery query, int[] selectVarIds, BindingTable bindings) {
             this.dict = dict;
             this.query = query;
             this.selectVarIds = selectVarIds;
@@ -266,7 +403,7 @@ public final class QueryExecutor {
         public int[] data;
         public int rowCount;
 
-        BindingTable(int cols, int expectedRows) {
+        public BindingTable(int cols, int expectedRows) {
             this.cols = cols;
             int capRows = Math.max(1, expectedRows);
             this.data = new int[capRows * cols];

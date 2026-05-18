@@ -4,6 +4,7 @@ import storage.Dictionary;
 import storage.Index;
 import storage.PPXStat;
 import storage.PredStatsStore;
+import storage.SFreqPIndex;
 
 import java.io.PrintStream;
 import java.util.ArrayList;
@@ -32,6 +33,24 @@ public final class QueryPlannerCostBased {
             Dictionary dict,
             PrintStream timingOut
     ) {
+        return reorderTimed(q, spo, ops, pso, ppx, predStats, dict, timingOut, null);
+    }
+
+    /**
+     * If sfreqP is provided and ready, we will use Index.GroupBlocks + sfreqP-derived groupVal to get
+     * correct static pattern sizes even after grouped sorting.
+     */
+    public static QueryParser.ParsedQuery reorderTimed(
+            QueryParser.ParsedQuery q,
+            Index spo,
+            Index ops,
+            Index pso,
+            PPXStat ppx,
+            PredStatsStore predStats,
+            Dictionary dict,
+            PrintStream timingOut,
+            SFreqPIndex sfreqP
+    ) {
         if (q == null) throw new NullPointerException("q");
         if (spo == null || ops == null || pso == null) throw new NullPointerException("indexes");
 
@@ -41,7 +60,7 @@ public final class QueryPlannerCostBased {
         // Remaining patterns + their precomputed static sizes (parallel lists)
         ArrayList<QueryParser.TriplePattern> rem = new ArrayList<>(q.patterns);
         ArrayList<SizeInfo> remSize = new ArrayList<>(q.patterns.size());
-        for (QueryParser.TriplePattern tp : rem) remSize.add(patternSizeInfo(tp, spo, ops, pso, t));
+        for (QueryParser.TriplePattern tp : rem) remSize.add(patternSizeInfo(tp, spo, ops, pso, sfreqP, t));
 
         ArrayList<QueryParser.TriplePattern> out = new ArrayList<>(q.patterns.size());
 
@@ -151,7 +170,7 @@ public final class QueryPlannerCostBased {
         SizeInfo(int size, String via) { this.size = size; this.via = via; }
     }
 
-    private static SizeInfo patternSizeInfo(QueryParser.TriplePattern pat, Index spo, Index ops, Index pso, Timing t) {
+    private static SizeInfo patternSizeInfo(QueryParser.TriplePattern pat, Index spo, Index ops, Index pso, SFreqPIndex sfreqP, Timing t) {
         int s = pat.s.isVar ? 0 : pat.s.id;
         int p = pat.p.isVar ? 0 : pat.p.id;
         int o = pat.o.isVar ? 0 : pat.o.id;
@@ -160,14 +179,96 @@ public final class QueryPlannerCostBased {
         int cnt;
         String via;
 
-        if (p != 0) { cnt = pso.count(p, s, o); via = "PSO"; }
-        else if (s != 0) { cnt = spo.count(s, p, o); via = "SPO"; }
-        else if (o != 0) { cnt = ops.count(o, p, s); via = "OPS"; }
+        boolean sfreqReady = (sfreqP != null && sfreqP != SFreqPIndex.EMPTY);
+
+        // If grouped sorting is active, Index.count(key, second, third) is no longer correct.
+        // When sfreqP is ready we can count exactly using GroupBlocks for the common case (both second & third bound).
+        if (p != 0) {
+            if (sfreqReady && s != 0 && o != 0) { cnt = countExactWithGroupBlocks(pso, p, s, o, sfreqP); via = "PSO+GB"; }
+            else { cnt = pso.count(p, s, o); via = "PSO"; }
+        }
+        else if (s != 0) {
+            if (sfreqReady && p != 0 && o != 0) { cnt = countExactWithGroupBlocks(spo, s, p, o, sfreqP); via = "SPO+GB"; }
+            else { cnt = spo.count(s, p, o); via = "SPO"; }
+        }
+        else if (o != 0) {
+            if (sfreqReady && p != 0 && s != 0) { cnt = countExactWithGroupBlocks(ops, o, p, s, sfreqP); via = "OPS+GB"; }
+            else { cnt = ops.count(o, p, s); via = "OPS"; }
+        }
         else { cnt = Integer.MAX_VALUE; via = "ALL"; }
 
         t.countNs += (System.nanoTime() - c0);
         t.countCalls++;
         return new SizeInfo(cnt, via);
+    }
+
+    /**
+     * Count exact matches for a (key, boundSecond, boundThird) probe using the per-bucket GroupBlocks.
+     * Works correctly after you sort buckets by (second, groupVal(third), third).
+     */
+    private static int countExactWithGroupBlocks(Index idx, int key, int boundSecond, int boundThird, SFreqPIndex sfreqP) {
+        Index.TripleView v = idx.getView(key);
+        if (v == Index.TripleView.EMPTY) return 0;
+
+        Index.GroupBlocks gb = idx.getGroupBlocks(key);
+        if (gb == null || gb == Index.GroupBlocks.EMPTY) {
+            // fall back (might be incorrect after grouped sort, but better than crash)
+            return idx.count(key, boundSecond, boundThird);
+        }
+
+        int groupVal = groupValOfNode(boundThird, sfreqP);
+        int bi = gb.find(boundSecond, groupVal);
+        if (bi < 0) return 0;
+
+        int from = gb.startIntAt(bi);
+        int to = gb.endIntAt(bi);
+        return countThirdInRange(v.data(), from, to, idx.type(), boundThird);
+    }
+
+    private static int groupValOfNode(int nodeId, SFreqPIndex sfreqP) {
+        if (nodeId <= 0) return 0;
+        int sz = sfreqP.size(nodeId);
+        if (sz <= 0) return 0;
+        if (sz > 1) return Index.MULTI;
+        return sfreqP.firstValue(nodeId);
+    }
+
+    private static int countThirdInRange(int[] data, int from, int to, Index.IndexType type, int boundThird) {
+        // third values are sorted within the (second,groupVal) block.
+        int lo = from, hi = to;
+
+        // lower bound
+        while (lo < hi) {
+            int mid = lo + (((hi - lo) / 3) >>> 1) * 3;
+            int third = thirdFromRaw(type, data[mid], data[mid + 1], data[mid + 2]);
+            if (third < boundThird) lo = mid + 3;
+            else hi = mid;
+        }
+        int start = lo;
+        if (start >= to) return 0;
+        int t0 = thirdFromRaw(type, data[start], data[start + 1], data[start + 2]);
+        if (t0 != boundThird) return 0;
+
+        // upper bound
+        lo = start; hi = to;
+        while (lo < hi) {
+            int mid = lo + (((hi - lo) / 3) >>> 1) * 3;
+            int third = thirdFromRaw(type, data[mid], data[mid + 1], data[mid + 2]);
+            if (third <= boundThird) lo = mid + 3;
+            else hi = mid;
+        }
+        int end = lo;
+        return (end - start) / 3;
+    }
+
+    // local helper (we can't access Index.thirdOf because it's private)
+    private static int thirdFromRaw(Index.IndexType type, int s, int p, int o) {
+        switch (type) {
+            case SPO: return o;
+            case OPS: return s;
+            case PSO: return o;
+            default:  return o;
+        }
     }
 
     // ---------------- estimator ----------------

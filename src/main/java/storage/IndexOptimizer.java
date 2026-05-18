@@ -23,7 +23,9 @@ public final class IndexOptimizer {
 
 
     public static Result optimize(Index spo, Index ops, Index pso) {
-        int freqPred = findMostCommonPredicate(pso);
+
+
+        int freqPred = findMostCommonPredicateFromPSO(pso);
 
 
         if (freqPred == 0) {
@@ -93,22 +95,7 @@ public final class IndexOptimizer {
         return bestPred[0];
     }
 
-    private static int findMaxNodeIdFromSPO(Index spo) {
-        final int[] max = {0};
 
-        spo.forEachBucket((sKey, view) -> {
-            int[] d = view.data();
-            int n = view.sizeInts();
-            for (int i = 0; i < n; i += 3) {
-                int s = d[i];
-                int o = d[i + 2];
-                if (s > max[0]) max[0] = s;
-                if (o > max[0]) max[0] = o;
-            }
-        });
-
-        return max[0];
-    }
 
     private static void fillNodeTypesFromSPO(Index spo, int typePred, int[] nodeType) {
         spo.forEachBucket((sKey, view) -> {
@@ -128,4 +115,39 @@ public final class IndexOptimizer {
             }
         });
     }
+
+
+
+    public static int findMostCommonPredicateFromPSO(Index pso) {
+        final int[] bestPred = {0};
+        final int[] bestCnt  = {0};
+
+        pso.forEachBucket((p, view) -> {
+            int c = view.sizeTriples();
+            if (c > bestCnt[0]) {
+                bestCnt[0] = c;
+                bestPred[0] = p;
+            }
+        });
+
+        return bestPred[0];
+    }
+
+    public static int findMaxNodeIdFromSPO(Index spo) {
+        final int[] max = {0};
+
+        spo.forEachBucket((sKey, view) -> {
+            int[] d = view.data();
+            int n = view.sizeInts();
+            for (int i = 0; i < n; i += 3) {
+                int s = d[i];
+                int o = d[i + 2];
+                if (s > max[0]) max[0] = s;
+                if (o > max[0]) max[0] = o;
+            }
+        });
+
+        return max[0];
+    }
+
 }

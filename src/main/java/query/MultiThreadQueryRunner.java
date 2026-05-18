@@ -4,6 +4,7 @@ import storage.Dictionary;
 import storage.Index;
 import storage.PPXStat;
 import storage.PredStatsStore;
+import storage.SFreqPIndex;
 
 import java.io.BufferedReader;
 import java.io.IOException;
@@ -22,6 +23,7 @@ public final class MultiThreadQueryRunner {
 
     private final Dictionary dict;
     private final Index spo, ops, pso;
+    private final SFreqPIndex sFreqP;
 
     // optional planning components
     private final PPXStat ppx;
@@ -40,6 +42,7 @@ public final class MultiThreadQueryRunner {
 
     public MultiThreadQueryRunner(Dictionary dict,
                                   Index spo, Index ops, Index pso,
+                                  SFreqPIndex sFreqP,
                                   int threads,
                                   PlannerMode plannerMode,
                                   PPXStat ppx,
@@ -49,6 +52,7 @@ public final class MultiThreadQueryRunner {
         this.spo = spo;
         this.ops = ops;
         this.pso = pso;
+        this.sFreqP = (sFreqP == null) ? SFreqPIndex.EMPTY : sFreqP;
         this.threads = Math.max(1, threads);
         this.plannerMode = plannerMode == null ? PlannerMode.NONE : plannerMode;
         this.ppx = ppx;
@@ -169,7 +173,7 @@ public final class MultiThreadQueryRunner {
 
             // Execute (static call)
             long e0 = System.nanoTime();
-            QueryExecutor.Result res = QueryExecutor.execute(pq, dict, spo, ops, pso);
+            QueryExecutor.Result res = QueryExecutor.execute(pq, dict, spo, ops, pso, sFreqP);
             r.execNs = System.nanoTime() - e0;
 
             r.rows = res.rowCount();
@@ -202,7 +206,7 @@ public final class MultiThreadQueryRunner {
                 // If you want timings printed, pass System.out instead of null.
                 if (predStats == null) return pq;
                 return QueryPlannerCostBased.reorderTimed(
-                        pq, spo, ops, pso, ppx, predStats, dict, null
+                        pq, spo, ops, pso, ppx, predStats, dict, null, sFreqP
                 );
 
             default:

@@ -187,6 +187,9 @@ public final class IndexMaintenanceManager implements AutoCloseable {
         }
     }
 
+
+
+
     @Override
     public void close() {
         Future<?> f = pendingJob.getAndSet(null);

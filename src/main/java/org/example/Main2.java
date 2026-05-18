@@ -11,7 +11,15 @@ import storage.PPXStat;
 import java.nio.file.Path;
 import java.nio.file.Paths;
 
+import storage.SFreqPIndex;
+
+
+
+
+
 public class Main2 {
+
+
 
     public static void main(String[] args) throws Exception {
 
@@ -68,12 +76,14 @@ public class Main2 {
 
         MultiThreadQueryRunner runner = new MultiThreadQueryRunner(
                 dict, spo, ops, pso,
+                null,                // ✅ new param
                 threads,
                 mode,
                 ppx,
                 predStats,
                 System.out
         );
+
 
         if (queryFile != null) {
             runner.runBatchFile(queryFile);

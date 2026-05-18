@@ -176,12 +176,12 @@ public final class QueryParser {
         public final boolean selectAll;
         public final List<TriplePattern> patterns;
 
-        ParsedQuery(Map<String, String> prefixes,
-                    Map<String, Integer> varToId,
-                    List<String> idToVar,
-                    int[] selectVarIds,
-                    boolean selectAll,
-                    List<TriplePattern> patterns) {
+        public ParsedQuery(Map<String, String> prefixes,
+                           Map<String, Integer> varToId,
+                           List<String> idToVar,
+                           int[] selectVarIds,
+                           boolean selectAll,
+                           List<TriplePattern> patterns) {
             this.prefixes = prefixes;
             this.varToId = varToId;
             this.idToVar = idToVar;
@@ -193,7 +193,7 @@ public final class QueryParser {
 
     public static final class TriplePattern {
         public final Term s, p, o;
-        TriplePattern(Term s, Term p, Term o) { this.s = s; this.p = p; this.o = o; }
+        public TriplePattern(Term s, Term p, Term o) { this.s = s; this.p = p; this.o = o; }
     }
 
     /** Term is either VAR(varId) or CONST(dictId). */
