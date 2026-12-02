@@ -156,6 +156,22 @@ public final class Index {
         return new TripleView(buf.data, buf.size);
     }
 
+    /**
+    * Returns the smallest key stored in this index.
+    * Used to initialize traversal for LTJ. (NEW)
+    */ 
+    public int firstKey() { 
+
+        final int[] first = { Integer.MAX_VALUE };
+
+        map.forEachEntry((key, value) -> {
+            if (key < first[0]) {
+            first[0] = key;
+            }
+        });
+
+        return first[0];
+    }
 
 
     public GroupBlocks getGroupBlocks(int key) {

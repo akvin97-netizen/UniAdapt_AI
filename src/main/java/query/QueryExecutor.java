@@ -1,10 +1,10 @@
 package query;
 
+import java.util.Arrays;
+
 import storage.Dictionary;
 import storage.Index;
 import storage.SFreqPIndex;
-
-import java.util.Arrays;
 
 /**
  * Executes compiled queries from QueryParser using 3 indexes (SPO/OPS/PSO),
@@ -22,6 +22,8 @@ import java.util.Arrays;
 public final class QueryExecutor {
 
     private static final int UNBOUND = 0;
+    private static final JoinAlgorithm DEFAULT_JOIN = JoinAlgorithm.NESTED_LOOP; //To Change the Joins
+    // DEFAULT_JOIN = JoinAlgorithm.LTJ; or DEFAULT_JOIN = JoinAlgorithm.NESTED_LOOP;
 
     public QueryExecutor() {}
 
@@ -57,7 +59,7 @@ public final class QueryExecutor {
                                  Index ops,
                                  Index pso) {
 
-        return execute(q, dict, spo, ops, pso, null, null);
+        return execute(q, dict, spo, ops, pso, null, null, DEFAULT_JOIN);
     }
 
     /**
@@ -71,7 +73,7 @@ public final class QueryExecutor {
                                  Index ops,
                                  Index pso,
                                  SFreqPIndex sFreqP) {
-        return execute(q, dict, spo, ops, pso, sFreqP, null);
+        return execute(q, dict, spo, ops, pso, sFreqP, null, DEFAULT_JOIN);
     }
 
     public static Result execute(QueryParser.ParsedQuery q,
@@ -80,7 +82,7 @@ public final class QueryExecutor {
                                  Index ops,
                                  Index pso,
                                  SFreqPIndex sFreqP,
-                                 ExecutionStats execStats) {
+                                 ExecutionStats execStats,JoinAlgorithm joinAlgorithm) {
 
         if (q == null) throw new NullPointerException("query is null");
         if (dict == null) throw new NullPointerException("dict is null");
@@ -95,8 +97,14 @@ public final class QueryExecutor {
         BindingTable table = new BindingTable(varCount, 64);
         table.addEmptyRow();
 
-        for (QueryParser.TriplePattern pat : q.patterns) {
-            table = joinOnePattern(table, pat, spo, ops, pso, sFreqP, execStats);
+        for (QueryParser.TriplePattern pat : q.patterns) { //Choosing LTJ or Default
+            if (joinAlgorithm == JoinAlgorithm.LTJ) {
+                table = LTJJoin.join(q, spo, ops, pso, sFreqP, execStats);
+                break;
+            } else {
+                table = joinOnePattern(table, pat, spo, ops, pso, sFreqP, execStats);
+            }
+
             if (table.rowCount == 0) break;
         }
 
@@ -431,4 +439,5 @@ public final class QueryExecutor {
             data = Arrays.copyOf(data, newLen);
         }
     }
+    
 }

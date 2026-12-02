@@ -1,10 +1,20 @@
 package org.example;
 
-import query.*;
-import storage.*;
-
 import java.nio.file.Path;
 import java.nio.file.Paths;
+
+import query.QueryExecutor;
+import query.QueryParser;
+import query.QueryPlannerCostBased;
+import storage.Dictionary;
+import storage.Index;
+import storage.NtFileLoader;
+import storage.PPXStat;
+import storage.PPXStatBuilder;
+import storage.PPXStatHandle;
+import storage.PPXStatService;
+import storage.PredStatsStore;
+import storage.SpecialIndexConfig;
 
 public class Main {
 
@@ -111,7 +121,7 @@ public class Main {
         System.out.printf("Query time: %.3f s%n", querySec);
 
         // print first 20 answers decoded
-    //    res.printDecoded(20);
+        res.printDecoded(20);
     }
 
 

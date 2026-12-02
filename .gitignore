@@ -36,3 +36,11 @@ build/
 
 ### Mac OS ###
 .DS_Store
+
+### UniAdapt benchmark data ###
+*.nt
+*.save
+benchmark*.txt
+target/
+.idea/
+watdiv/

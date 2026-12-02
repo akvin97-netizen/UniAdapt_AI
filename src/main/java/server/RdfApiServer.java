@@ -24,6 +24,7 @@ import java.nio.file.*;
 import java.util.*;
 import java.util.concurrent.*;
 import java.util.concurrent.locks.ReentrantReadWriteLock;
+import query.JoinAlgorithm;
 
 /**
  * Minimal RDF API server:
@@ -1355,8 +1356,8 @@ public final class RdfApiServer {
             s.planNs = System.nanoTime() - plan0;
 
             long e0 = System.nanoTime();
-            QueryExecutor.ExecutionStats execStats = new QueryExecutor.ExecutionStats();
-            QueryExecutor.Result res = QueryExecutor.execute(pq, ds.dict, ds.spo, ds.ops, ds.pso, sFreqP, execStats);
+            QueryExecutor.ExecutionStats execStats = new QueryExecutor.ExecutionStats(); //Also needs to be changed to LTJJoin or NESTED_LOOP
+            QueryExecutor.Result res = QueryExecutor.execute(pq, ds.dict, ds.spo, ds.ops, ds.pso, sFreqP, execStats, JoinAlgorithm.NESTED_LOOP);
             s.execNs = System.nanoTime() - e0;
             s.spoProbes = execStats.spoProbes;
             s.opsProbes = execStats.opsProbes;

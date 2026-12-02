@@ -1,17 +1,14 @@
 package org.example;
 
-import query.MultiThreadQueryRunner;
-import query.QueryParser;
-import storage.Dictionary;
-import storage.Index;
-import storage.NtFileLoader;
-import storage.PredStatsStore;
-import storage.PPXStat;
-
 import java.nio.file.Path;
 import java.nio.file.Paths;
 
-import storage.SFreqPIndex;
+import query.MultiThreadQueryRunner;
+import storage.Dictionary;
+import storage.Index;
+import storage.NtFileLoader;
+import storage.PPXStat;
+import storage.PredStatsStore;
 
 
 
@@ -23,8 +20,14 @@ public class Main2 {
 
     public static void main(String[] args) throws Exception {
 
-        //Path ntPath = Paths.get("/Users/apple/IdeaProjects/LUBM temp/data/University1_.nt");
-        Path ntPath = Paths.get("/Users/apple/Downloads/watdiv.10M.nt");
+        //Path ntPath = Paths.get("test.nt");
+        Path ntPath = Paths.get("LUBM1_reasoned.nt"); //1 university
+        //Path ntPath = Paths.get("LUBM1-big_reasoned.nt"); //50 university
+        //Path ntPath = Paths.get("LUBM34_reasoned.nt"); //34 university
+
+        //Path ntPath = Paths.get("watdiv20M.nt"); //WatDiv 20M
+        //Path ntPath = Paths.get("watdiv10M.nt"); //WatDiv 10M
+        //Path ntPath = Paths.get("watdiv30M.nt"); //WatDiv 30M
 
 
 
@@ -42,6 +45,7 @@ public class Main2 {
         pso.sort();
 
         long t1 = System.nanoTime();
+
         System.out.println("Loaded file: " + ntPath);
         System.out.println("Triples: " + st.triples);
         System.out.println("Dictionary size: " + dict.size());

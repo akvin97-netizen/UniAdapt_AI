@@ -1,23 +1,28 @@
 package query;
 
+import java.io.BufferedReader;
+import java.io.IOException;
+import java.io.InputStreamReader;
+import java.io.PrintStream;
+import java.io.Reader;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Locale;
+import java.util.concurrent.CompletionService;
+import java.util.concurrent.ExecutionException;
+import java.util.concurrent.ExecutorCompletionService;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
+
 import storage.Dictionary;
 import storage.Index;
 import storage.PPXStat;
 import storage.PredStatsStore;
 import storage.SFreqPIndex;
-
-import java.io.BufferedReader;
-import java.io.IOException;
-import java.io.InputStreamReader;
-import java.io.Reader;
-import java.io.PrintStream;
-import java.nio.charset.StandardCharsets;
-import java.nio.file.Files;
-import java.nio.file.Path;
-import java.util.ArrayList;
-import java.util.Locale;
-import java.util.List;
-import java.util.concurrent.*;
 
 public final class MultiThreadQueryRunner {
 
@@ -174,6 +179,14 @@ public final class MultiThreadQueryRunner {
             // Execute (static call)
             long e0 = System.nanoTime();
             QueryExecutor.Result res = QueryExecutor.execute(pq, dict, spo, ops, pso, sFreqP);
+            
+            /*Printing results for testing
+            if (res.rowCount() > 0) { 
+            out.println("Results:");
+            res.printDecoded(Integer.MAX_VALUE);
+            out.println();
+            }*/
+
             r.execNs = System.nanoTime() - e0;
 
             r.rows = res.rowCount();
